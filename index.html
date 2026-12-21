@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Найди компанию</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0 auto;max-width:34rem;padding:20px 16px;font:16px/1.5 system-ui,sans-serif}
+h1{margin:0 0 8px}
+input,select,button{font:inherit;padding:9px 12px;border-radius:10px;border:2px solid #3340d6}
+button{background:#3340d6;color:#fff;cursor:pointer}
+form{display:grid;gap:8px;margin:16px 0}
+article{border:1px solid #8888;border-radius:14px;padding:12px;margin:10px 0;overflow-wrap:anywhere}
+article button{margin:4px 6px 0 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Найди компанию</h1>
+<p id="note" role="status"></p>
+<form id="auth">
+  <input id="email" type="email" required placeholder="Email" aria-label="Email">
+  <input id="pass" type="password" required minlength="8" placeholder="Пароль (от 8 символов)" aria-label="Пароль">
+  <button value="in">Войти</button>
+  <button value="up">Зарегистрироваться</button>
+</form>
+<button id="out" hidden>Выйти</button>
+<form id="add" hidden>
+  <select id="sport" aria-label="Игра"></select>
+  <input id="info" required minlength="3" maxlength="120" placeholder="Где и когда играем" aria-label="Где и когда">
+  <button>Создать встречу</button>
+</form>
+<select id="filter" aria-label="Показать"><option>Все</option></select>
+<div id="list"></div>
+<p>Встречайтесь в людных местах. Не пишите телефоны и домашние адреса. Если вам нет 18 лет, идите только с разрешения родителей.</p>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// ВСТАВЬТЕ СВОИ ДАННЫЕ (только publishable ключ, не secret!)
+const URL_ = "https://bpeetfiyvdkhopuppmxs.supabase.co";
+const KEY = "sb_publishable_2qMScXDszvgx5iI9XEbJ9g_LZiP_2Og";
+
+const S = ["Футбол","Волейбол","CS2","FIFA 27","Шахматы","Теннис"];
+const $ = id => document.getElementById(id);
+const note = t => $("note").textContent = t;
+let db, user = null;
+
+for (const s of S) { $("sport").add(new Option(s)); $("filter").add(new Option(s)); }
+
+function el(tag, text, parent) {
+  const x = document.createElement(tag); x.textContent = text; parent.appendChild(x); return x;
+}
+async function act(query, ok) {
+  const { error } = await query;
+  note(error ? (error.code === "23505" ? "Уже отправлено." : "Ошибка: " + error.message) : ok);
+  load();
+}
+async function load() {
+  const m = await db.from("meets").select("*").order("created_at", { ascending: false });
+  const j = await db.from("joins").select("*");
+  if (m.error || j.error) { note("Не удалось загрузить: " + (m.error || j.error).message); return; }
+  $("list").textContent = "";
+  const f = $("filter").value;
+  const shown = m.data.filter(x => f === "Все" || x.sport === f);
+  if (!shown.length) el("p", "Пока нет встреч.", $("list"));
+  for (const x of shown) {
+    const a = el("article", "", $("list"));
+    const people = j.data.filter(p => p.meet_id === x.id);
+    const inn = user && people.some(p => p.user_id === user.id);
+    el("b", x.sport, a);
+    el("div", x.info, a);
+    el("div", "Записались: " + people.length, a);
+    if (!user) continue;
+    el("button", inn ? "Отменить участие" : "Присоединиться", a).onclick = () => act(
+      inn ? db.from("joins").delete().match({ meet_id: x.id, user_id: user.id })
+          : db.from("joins").insert({ meet_id: x.id }), "Готово.");
+    if (x.owner === user.id) {
+      el("button", "Удалить", a).onclick = () => act(db.from("meets").delete().eq("id", x.id), "Удалено.");
+    } else {
+      el("button", "Пожаловаться", a).onclick = () => act(db.from("reports").insert({ meet_id: x.id }), "Жалоба отправлена.");
+    }
+  }
+}
+if (!window.supabase || !URL_.startsWith("https://")) {
+  note("Вставьте Project URL и publishable ключ в файл index.html и проверьте интернет.");
+} else {
+  db = window.supabase.createClient(URL_, KEY);
+  db.auth.onAuthStateChange((e, session) => {
+    user = session ? session.user : null;
+    $("auth").hidden = !!user; $("add").hidden = $("out").hidden = !user;
+    setTimeout(load, 0);
+  });
+  $("auth").onsubmit = async e => {
+    e.preventDefault();
+    const c = { email: $("email").value, password: $("pass").value };
+    const { error } = e.submitter.value === "up" ? await db.auth.signUp(c) : await db.auth.signInWithPassword(c);
+    note(error ? "Ошибка: " + error.message : "");
+  };
+  $("out").onclick = () => db.auth.signOut();
+  $("add").onsubmit = e => {
+    e.preventDefault();
+    act(db.from("meets").insert({ sport: $("sport").value, info: $("info").value.trim() }), "Встреча создана.");
+    $("info").value = "";
+  };
+  $("filter").onchange = load;
+}
+</script>
+</body>
+</html>
+
